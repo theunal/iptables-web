@@ -1,4 +1,6 @@
 BIN_FILE ?= iptables-server
+GOOS ?= linux
+GOARCH ?= $(shell go env GOARCH)
 WEB_DIR := web
 # npm ci removes and recreates node_modules, so this file acts as an install stamp.
 WEB_STAMP := $(WEB_DIR)/node_modules/.package-lock.json
@@ -28,7 +30,7 @@ test: web-build
 	go test ./...
 
 release: web-build
-	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_FILE) .
+	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_FILE) .
 
 run: web-build
 	go run . $(ARGS)

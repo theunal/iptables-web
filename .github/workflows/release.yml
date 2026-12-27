@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    name: Test, build binary, and publish release
+    name: Test, build binaries, and publish release
     runs-on: ubuntu-latest
 
     steps:
@@ -29,20 +29,24 @@ jobs:
           cache: "npm"
           cache-dependency-path: web/package-lock.json
 
-      - name: Build frontend, run tests, and build binary
+      - name: Build frontend, run tests, and build binaries
         run: |
           make test
-          make release
-          mv iptables-server iptables-server-${{ github.ref_name }}-linux-amd64
+          make release GOOS=linux GOARCH=amd64 BIN_FILE=iptables-server-${{ github.ref_name }}-linux-amd64
+          make release GOOS=linux GOARCH=arm64 BIN_FILE=iptables-server-${{ github.ref_name }}-linux-arm64
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7.0.2
         with:
           name: iptables-server-${{ github.ref_name }}
-          path: iptables-server-${{ github.ref_name }}-linux-amd64
+          path: |
+            iptables-server-${{ github.ref_name }}-linux-amd64
+            iptables-server-${{ github.ref_name }}-linux-arm64
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3.1.1
         with:
-          files: iptables-server-${{ github.ref_name }}-linux-amd64
+          files: |
+            iptables-server-${{ github.ref_name }}-linux-amd64
+            iptables-server-${{ github.ref_name }}-linux-arm64
           generate_release_notes: true

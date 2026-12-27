@@ -75,12 +75,16 @@ Later, update to the newest published image with `docker compose pull && docker 
 
 ### 3.2 Binary
 
+GitHub Releases provide binaries for `linux-amd64` and `linux-arm64`. To build from source:
+
 ```bash
 git clone https://github.com/theunal/iptables-web.git
 cd iptables-web
-make release   # builds the frontend and generates ./iptables-server (requires Go and Node.js)
+make release   # builds the frontend and generates ./iptables-server for the host architecture (requires Go and Node.js)
 sudo ./iptables-server -a :10001
 ```
+
+Cross-compile with `GOARCH`: `make release GOARCH=arm64 BIN_FILE=iptables-server-linux-arm64`.
 
 Use `nohup`, `systemd`, or `supervisor` to keep the process running in the background. Build version and date are injected through `-ldflags`.
 

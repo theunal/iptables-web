@@ -134,10 +134,10 @@ GitHub configuration checklist:
 
 ### Binary
 
-Release binaries are published on the GitHub Releases page. Run one on a Linux host:
+Release binaries are published on the GitHub Releases page for `linux/amd64` and `linux/arm64`. Run the matching one on a Linux host:
 
 ```bash
-chmod +x iptables-server-<tag>-linux-amd64
+chmod +x iptables-server-<tag>-linux-amd64   # use -linux-arm64 on ARM64 hosts
 sudo ./iptables-server-<tag>-linux-amd64 -a :10001
 ```
 
