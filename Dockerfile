@@ -1,19 +1,25 @@
 # syntax=docker/dockerfile:1
 
-FROM node:26-alpine AS frontend
+# Build the static frontend on the build host architecture and reuse the same
+# assets for every target platform. This avoids running Node/Vite under QEMU
+# when building multi-arch images.
+FROM --platform=$BUILDPLATFORM node:26-alpine AS frontend
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
-FROM golang:1.27.4-alpine AS backend
+# Cross-compile the Go binary on the build host for the target platform.
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS backend
 ARG VERSION=dev
 ARG BUILD_DATE=unknown
+ARG TARGETOS=linux
+ARG TARGETARCH
 WORKDIR /src
 COPY . ./
 COPY --from=frontend /src/web/dist ./web/dist
-RUN CGO_ENABLED=0 go build -trimpath \
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH:-$(go env GOARCH)} go build -trimpath \
       -ldflags "-s -w -X main.BuildVersion=${VERSION} -X main.BuildDate=${BUILD_DATE}" \
       -o /out/iptables-server .
 
