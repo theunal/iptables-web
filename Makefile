@@ -10,7 +10,7 @@ BUILD_DATE := $(shell date -u '+%Y-%m-%dT%H:%M:%SZ')
 
 LDFLAGS := -s -w -X main.BuildVersion=$(COMMIT_HASH) -X main.BuildDate=$(BUILD_DATE)
 
-.PHONY: all web-install web-build test release run images clean
+.PHONY: all web-install web-build test release run docker-build deploy pull logs down images clean
 
 all: release
 
@@ -33,8 +33,22 @@ release: web-build
 run: web-build
 	go run . $(ARGS)
 
-images:
+docker-build:
 	docker build -t iptables-web:latest .
+
+deploy:
+	docker compose up -d --build
+
+pull:
+	docker compose pull
+
+logs:
+	docker compose logs -f iptables-web
+
+down:
+	docker compose down
+
+images: docker-build
 
 clean:
 	rm -rf $(BIN_FILE) $(WEB_DIR)/dist

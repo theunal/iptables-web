@@ -11,6 +11,7 @@
 - [Prerequisites](#prerequisites)
 - [Installation](#installation)
   - [Docker (recommended)](#docker-recommended)
+  - [Automatic image publishing (GitHub Actions → Docker Hub)](#automatic-image-publishing-github-actions--docker-hub)
   - [Binary](#binary)
   - [Build from source](#build-from-source)
 - [Configuration](#configuration)
@@ -47,10 +48,10 @@
 
 ### Docker (recommended)
 
-Build the image locally:
+CI publishes a multi-architecture image (`linux/amd64` and `linux/arm64`) to Docker Hub:
 
 ```bash
-docker build -t iptables-web:latest .
+docker pull docker.io/theunal/iptables-web:latest
 ```
 
 Run it:
@@ -60,17 +61,76 @@ docker run -d \
   --name iptables-web \
   --privileged=true \
   --net=host \
+  --restart unless-stopped \
   -e IPT_WEB_ADDRESS=:10001 \
   -e IPT_WEB_USERNAME=admin \
   -e IPT_WEB_PASSWORD='change-me-to-a-long-secret' \
-  -p 10001:10001 \
-  iptables-web:latest
+  docker.io/theunal/iptables-web:latest
 ```
 
-- `--privileged --net=host` lets the container manage the host firewall.
+- `--privileged --net=host` lets the container manage the host firewall and binds the service directly to the host network.
 - `IPT_WEB_ADDRESS` defaults to `:10001`. Use `127.0.0.1:10001` to restrict access to the host.
 - If `IPT_WEB_PASSWORD` (or `-p`) is omitted, a strong random password is generated and printed once in the container logs at startup.
-- Swap the image name/tag to match your registry or release.
+- Replace `theunal` with your Docker Hub username/organization when it differs.
+- To build the image locally instead, run `docker build -t iptables-web:latest .`.
+
+### Automatic image publishing (GitHub Actions → Docker Hub)
+
+The repository includes `.github/workflows/docker.yml`, `compose.yaml`, and `.env.example`. CI tests the project and publishes images to Docker Hub; it does **not** connect to or deploy anything on a server.
+
+- On every push to `main` and on `v*` tags, GitHub Actions runs `make test` (frontend build, `go vet`, `go test`), builds a multi-arch image, and pushes it to `docker.io/<DOCKERHUB_USERNAME>/iptables-web` (`latest` on `main`, `sha-*` on every push, and semver tags for `v*` releases).
+- Pull requests run tests and build the image without pushing.
+- No SSH deploy job or server secrets exist in the workflow.
+
+Required GitHub secrets (**Settings → Secrets and variables → Actions → New repository secret**):
+
+| Secret | Description |
+| --- | --- |
+| `DOCKERHUB_USERNAME` | Docker Hub username or organization; also used as the image namespace. |
+| `DOCKERHUB_TOKEN` | Docker Hub access token with **Read & Write** permissions (Docker Hub → Account Settings → Security → New Access Token). |
+
+The `docker.io/<DOCKERHUB_USERNAME>/iptables-web` repository is created on the first push (public by default). Check progress under the **Actions** tab and the new tags on Docker Hub.
+
+Manual server setup and updates with Compose (no automatic deployment):
+
+```bash
+git clone https://github.com/theunal/iptables-web.git /opt/iptables-web
+cd /opt/iptables-web
+cp .env.example .env
+chmod 600 .env
+# Edit .env: set IPT_WEB_IMAGE to docker.io/<DOCKERHUB_USERNAME>/iptables-web:latest,
+# IPT_WEB_PASSWORD, IPT_WEB_ADDRESS, TLS paths, ...
+docker compose pull
+docker compose up -d
+```
+
+To update a server to the newest published image later, run `docker compose pull && docker compose up -d` again.
+
+- `docker compose logs -f iptables-web` shows the generated password when `IPT_WEB_PASSWORD` is empty.
+- `docker compose down` stops the stack.
+- **Private Docker Hub repository:** run `docker login` on the server before `docker compose pull`.
+- **TLS:** place certificates under `./certs` (mounted read-only at `/certs`) and set `IPT_WEB_TLS_CERT=/certs/fullchain.pem` and `IPT_WEB_TLS_KEY=/certs/privkey.pem` in `.env`.
+- **Local usage:** `make deploy` runs `docker compose up -d --build`; `make pull`, `make logs`, and `make down` wrap the common Compose commands.
+
+Docker Compose environment variables (`.env`):
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `IPT_WEB_IMAGE` | `docker.io/theunal/iptables-web:latest` | Image pulled from Docker Hub; set to your Docker Hub namespace. |
+| `IPT_WEB_ADDRESS` | `:10001` | Listen address; use `127.0.0.1:10001` behind a reverse proxy. |
+| `IPT_WEB_USERNAME` | `admin` | Basic Auth username. |
+| `IPT_WEB_PASSWORD` | *(empty → generated)* | Basic Auth password; if empty, read the generated password from `docker compose logs iptables-web`. |
+| `IPT_WEB_ENABLE_EXEC` | `true` | Set to `false` to disable the raw `/exec` endpoint. |
+| `IPT_WEB_TLS_CERT` | *(disabled)* | Container path to the PEM certificate, for example `/certs/fullchain.pem`. |
+| `IPT_WEB_TLS_KEY` | *(disabled)* | Container path to the PEM private key, for example `/certs/privkey.pem`. |
+| `IPT_WEB_VERSION` / `IPT_WEB_BUILD_DATE` | `dev` / `unknown` | Build metadata used only by local `docker compose up --build`. |
+
+GitHub configuration checklist:
+
+1. Push the repository to GitHub with Actions enabled; the workflow runs automatically on pushes to `main` and `v*` tags.
+2. Add the `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` secrets described above. The workflow uses them only for `docker login` and image tags; no server credentials are required.
+3. Make sure your Docker Hub namespace matches `DOCKERHUB_USERNAME` (the image is pushed as `docker.io/<DOCKERHUB_USERNAME>/iptables-web`).
+4. Set `IPT_WEB_IMAGE` on servers to the same image name so `docker compose pull` fetches the new versions.
 
 ### Binary
 
@@ -108,7 +168,12 @@ sudo ./iptables-server -a :10001
 | `make test` | Build the frontend, run `go vet ./...`, and run `go test ./...`. |
 | `make release` | Build the frontend and produce `./iptables-server`. |
 | `make run` | Build the frontend and run the server from source. |
-| `make images` | Build the container image. |
+| `make docker-build` | Build the container image locally. |
+| `make deploy` | Build and start the Compose stack (`docker compose up -d --build`). |
+| `make pull` | Pull the published image from Docker Hub. |
+| `make logs` | Follow the `iptables-web` container logs. |
+| `make down` | Stop and remove the Compose stack. |
+| `make images` | Alias for `make docker-build`. |
 | `make clean` | Remove build artifacts. |
 
 Manual equivalent:

@@ -1,0 +1,30 @@
+name: iptables-web
+
+services:
+  iptables-web:
+    image: ${IPT_WEB_IMAGE:-docker.io/theunal/iptables-web:latest}
+    build:
+      context: .
+      args:
+        VERSION: ${IPT_WEB_VERSION:-dev}
+        BUILD_DATE: ${IPT_WEB_BUILD_DATE:-unknown}
+    container_name: iptables-web
+    privileged: true
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      IPT_WEB_ADDRESS: ${IPT_WEB_ADDRESS:-:10001}
+      IPT_WEB_USERNAME: ${IPT_WEB_USERNAME:-admin}
+      IPT_WEB_PASSWORD: ${IPT_WEB_PASSWORD:-}
+      IPT_WEB_ENABLE_EXEC: ${IPT_WEB_ENABLE_EXEC:-true}
+      IPT_WEB_TLS_CERT: ${IPT_WEB_TLS_CERT:-}
+      IPT_WEB_TLS_KEY: ${IPT_WEB_TLS_KEY:-}
+    volumes:
+      # Optional: put TLS certificates in ./certs and set IPT_WEB_TLS_* to /certs/<file>.
+      - ./certs:/certs:ro
+    healthcheck:
+      test: ["CMD", "bash", "-c", "port=\"$${IPT_WEB_ADDRESS##*:}\"; exec 3<>/dev/tcp/127.0.0.1/$$port"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s

@@ -3,6 +3,10 @@
 .github
 .idea
 .vscode
+.env
+.env.*
+compose.yaml
+certs
 web/node_modules
 web/dist
 iptables-server

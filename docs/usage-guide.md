@@ -25,24 +25,53 @@ This guide is for administrators who deploy and operate iptables-web. It covers 
 
 ### 3.1 Docker (recommended)
 
+CI tests the project and publishes a multi-arch image (`linux/amd64` and `linux/arm64`) to Docker Hub as `docker.io/<DOCKERHUB_USERNAME>/iptables-web` on every push to `main` and on `v*` tags. The workflow does not deploy anything to a server; it only builds and pushes images.
+
 ```bash
-docker build -t iptables-web:latest .
+docker pull docker.io/theunal/iptables-web:latest
 
 docker run -d \
   --name iptables-web \
   --privileged=true \
   --net=host \
+  --restart unless-stopped \
   -e IPT_WEB_ADDRESS=:10001 \
   -e IPT_WEB_USERNAME=admin \
   -e IPT_WEB_PASSWORD='change-me-to-a-long-secret' \
-  -p 10001:10001 \
-  iptables-web:latest
+  docker.io/theunal/iptables-web:latest
 ```
 
-- `--privileged --net=host` gives the container access to the host firewall.
+- `--privileged --net=host` gives the container access to the host firewall and host networking.
 - `IPT_WEB_ADDRESS` defaults to `:10001` (all interfaces). Use `127.0.0.1:10001` to accept local connections only.
 - If no password is supplied, one is generated at startup and printed once to the log.
-- Replace the image tag with the matching release if you use a published or private registry.
+- Replace `theunal` with your Docker Hub username/organization when it differs.
+- Build locally with `docker build -t iptables-web:latest .` if you do not want to use the published image.
+
+#### Docker Hub publishing and manual Compose updates
+
+GitHub Actions requires two repository secrets:
+
+| Secret | Description |
+| --- | --- |
+| `DOCKERHUB_USERNAME` | Docker Hub username or organization; also used as the image namespace. |
+| `DOCKERHUB_TOKEN` | Docker Hub access token with **Read & Write** permissions. |
+
+CI never connects to servers. To run or update a server manually with `compose.yaml`:
+
+```bash
+git clone https://github.com/theunal/iptables-web.git /opt/iptables-web
+cd /opt/iptables-web
+cp .env.example .env    # set IPT_WEB_IMAGE=docker.io/<your-dockerhub-user>/iptables-web:latest and credentials
+docker compose pull
+docker compose up -d
+```
+
+Later, update to the newest published image with `docker compose pull && docker compose up -d`.
+
+- `docker compose logs -f iptables-web` shows the generated password when `IPT_WEB_PASSWORD` is empty.
+- `docker compose down` stops the stack; `make deploy` builds and starts it locally.
+- Private Docker Hub repositories require `docker login` on the server before pulling.
+- Place TLS files in `./certs` (mounted at `/certs` read-only) and set `IPT_WEB_TLS_CERT=/certs/fullchain.pem` and `IPT_WEB_TLS_KEY=/certs/privkey.pem`.
 
 ### 3.2 Binary
 
