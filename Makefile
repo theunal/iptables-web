@@ -1,0 +1,40 @@
+BIN_FILE ?= iptables-server
+WEB_DIR := web
+# npm ci removes and recreates node_modules, so this file acts as an install stamp.
+WEB_STAMP := $(WEB_DIR)/node_modules/.package-lock.json
+
+# git commit hash
+COMMIT_HASH := $(shell git rev-parse --short HEAD || echo "GitNotFound")
+# build timestamp
+BUILD_DATE := $(shell date -u '+%Y-%m-%dT%H:%M:%SZ')
+
+LDFLAGS := -s -w -X main.BuildVersion=$(COMMIT_HASH) -X main.BuildDate=$(BUILD_DATE)
+
+.PHONY: all web-install web-build test release run images clean
+
+all: release
+
+$(WEB_STAMP): $(WEB_DIR)/package.json $(WEB_DIR)/package-lock.json
+	cd $(WEB_DIR) && npm ci
+	@touch $(WEB_STAMP)
+
+web-install: $(WEB_STAMP)
+
+web-build: $(WEB_STAMP)
+	cd $(WEB_DIR) && npm run build
+
+test: web-build
+	go vet ./...
+	go test ./...
+
+release: web-build
+	CGO_ENABLED=0 go build -trimpath $(LDFLAGS) -o $(BIN_FILE) .
+
+run: web-build
+	go run . $(ARGS)
+
+images:
+	docker build -t iptables-web:latest .
+
+clean:
+	rm -rf $(BIN_FILE) $(WEB_DIR)/dist

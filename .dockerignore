@@ -1,0 +1,10 @@
+.git
+.gitignore
+.github
+.idea
+.vscode
+web/node_modules
+web/dist
+iptables-server
+*.png
+*.log

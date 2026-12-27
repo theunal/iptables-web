@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>iptables Command Reference</title>
+    <style>
+      :root {
+        --bg: #f7f9fc;
+        --card: #ffffff;
+        --primary: #1e9fff;
+        --text: #2b2b2b;
+        --muted: #5f6673;
+        --border: #e3e7ef;
+        --code-bg: #0f172a;
+        --code-text: #e2e8f0;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+        margin: 0;
+        padding: 30px 0;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.7;
+      }
+      .container {
+        max-width: 900px;
+        margin: auto;
+        padding: 0 20px 40px;
+      }
+      h1,
+      h2,
+      h3 {
+        color: var(--primary);
+        margin-top: 32px;
+      }
+      h1 {
+        margin-top: 0;
+        font-size: 2.2rem;
+      }
+      h2 {
+        font-size: 1.6rem;
+      }
+      h3 {
+        font-size: 1.2rem;
+      }
+      p,
+      li {
+        color: var(--muted);
+      }
+      ul,
+      ol {
+        padding-left: 22px;
+      }
+      code {
+        font-family: "JetBrains Mono", "Fira Code", Consolas, monospace;
+        background: rgba(30, 159, 255, 0.08);
+        padding: 0 4px;
+        border-radius: 4px;
+        color: var(--primary);
+      }
+      pre {
+        background: var(--code-bg);
+        color: var(--code-text);
+        padding: 16px;
+        border-radius: 10px;
+        overflow: auto;
+        box-shadow: 0 10px 30px rgba(15, 23, 42, 0.35);
+      }
+      pre code {
+        background: transparent;
+        color: inherit;
+        padding: 0;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 16px 0;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+      }
+      th,
+      td {
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--border);
+        text-align: left;
+      }
+      th {
+        background: rgba(30, 159, 255, 0.08);
+        color: var(--primary);
+      }
+      tr:last-child td {
+        border-bottom: none;
+      }
+      .card {
+        background: var(--card);
+        padding: 24px;
+        border-radius: 16px;
+        margin-bottom: 24px;
+        box-shadow: 0 20px 40px rgba(15, 23, 42, 0.12);
+      }
+      .note {
+        background: rgba(30, 159, 255, 0.07);
+        border-left: 4px solid var(--primary);
+        padding: 10px 14px;
+        border-radius: 6px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div class="card">
+        <h1>iptables Command Reference</h1>
+        <p>
+          This page collects common <code>iptables</code>/<code>ip6tables</code>
+          commands, option descriptions, and practical scenarios for Linux
+          administrators, designed as a quick reference alongside iptables-web.
+        </p>
+
+        <h2>1. Basic concepts</h2>
+        <ul>
+          <li>
+            <strong>Table</strong>: rules are grouped by purpose. The common
+            tables are <code>raw</code> (before connection tracking),
+            <code>mangle</code> (packet modification), <code>nat</code> (address
+            translation), and <code>filter</code> (packet filtering).
+          </li>
+          <li>
+            <strong>Chain</strong>: a processing path inside a table, such as
+            <code>INPUT</code>, <code>OUTPUT</code>, <code>FORWARD</code>,
+            <code>PREROUTING</code>, and <code>POSTROUTING</code>. Users can
+            create custom chains.
+          </li>
+          <li>
+            <strong>Rule</strong>: a match specification plus a target action.
+            Rules are evaluated from top to bottom.
+          </li>
+          <li>
+            <strong>Target</strong>: the action taken on a match, for example
+            <code>ACCEPT</code>, <code>DROP</code>, <code>REJECT</code>,
+            <code>LOG</code>, <code>SNAT</code>, and <code>DNAT</code>.
+          </li>
+        </ul>
+        <p>
+          IPv6 uses the <code>ip6tables</code> command. The syntax is essentially
+          the same as IPv4; only address formats and available modules differ.
+        </p>
+
+        <h2>2. Command structure</h2>
+        <pre><code>iptables [-t table] COMMAND [chain] [matches] [-j target]</code></pre>
+        <p>Common global options:</p>
+        <table>
+          <thead>
+            <tr>
+              <th>Option</th>
+              <th>Description</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>-t</code></td>
+              <td>Select the table; defaults to <code>filter</code>.</td>
+            </tr>
+            <tr>
+              <td><code>-L</code></td>
+              <td>
+                List rules in a chain. Combine with <code>-n</code> (numeric
+                output), <code>-v</code> (counters), and
+                <code>--line-numbers</code>.
+              </td>
+            </tr>
+            <tr>
+              <td><code>-A</code> / <code>-I</code> / <code>-D</code> / <code>-R</code></td>
+              <td>Append, insert, delete, or replace a rule.</td>
+            </tr>
+            <tr>
+              <td><code>-F</code> / <code>-Z</code> / <code>-X</code></td>
+              <td>Flush rules, zero counters, or delete a custom chain.</td>
+            </tr>
+            <tr>
+              <td><code>-P</code></td>
+              <td>Set the default policy of a built-in chain.</td>
+            </tr>
+            <tr>
+              <td><code>-j</code></td>
+              <td>Jump to a target action.</td>
+            </tr>
+            <tr>
+              <td><code>-m</code></td>
+              <td>
+                Load a match module such as <code>state</code>,
+                <code>conntrack</code>, or <code>limit</code>.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h2>3. Common commands</h2>
+        <h3>3.1 View existing rules</h3>
+        <pre><code>iptables -L -n -v --line-numbers
+iptables -t nat -L -n -v
+ip6tables -t filter -L INPUT -n</code></pre>
+
+        <h3>3.2 Set default policies</h3>
+        <pre><code>iptables -P INPUT DROP
+iptables -P FORWARD DROP
+iptables -P OUTPUT ACCEPT</code></pre>
+
+        <h3>3.3 Allow SSH, HTTP, and HTTPS</h3>
+        <pre><code>iptables -A INPUT -p tcp --dport 22 -s 10.0.0.0/24 -m state --state NEW,ESTABLISHED -j ACCEPT
+iptables -A OUTPUT -p tcp --sport 22 -m state --state ESTABLISHED -j ACCEPT
+iptables -A INPUT -p tcp --dport 80 -m state --state NEW -j ACCEPT
+iptables -A INPUT -p tcp --dport 443 -m state --state NEW -j ACCEPT</code></pre>
+
+        <h3>3.4 Reject traffic or rate-limit connections</h3>
+        <pre><code>iptables -A INPUT -p tcp --dport 25 -j REJECT --reject-with icmp-port-unreachable
+iptables -A INPUT -p tcp --dport 22 -m state --state NEW -m recent --set --name SSH
+iptables -A INPUT -p tcp --dport 22 -m state --state NEW -m recent --update --seconds 60 --hitcount 5 --name SSH -j DROP</code></pre>
+
+        <h3>3.5 NAT and port forwarding</h3>
+        <pre><code># SNAT for internal hosts accessing the Internet
+iptables -t nat -A POSTROUTING -s 192.168.0.0/24 -o eth0 -j SNAT --to-source 203.0.113.10
+# Use MASQUERADE when the external address is dynamic (for example PPPoE)
+iptables -t nat -A POSTROUTING -s 10.10.0.0/16 -o ppp0 -j MASQUERADE
+
+# DNAT: forward external traffic to an internal host
+iptables -t nat -A PREROUTING -d 203.0.113.10/32 -p tcp --dport 2222 -j DNAT --to-destination 192.168.0.10:22
+iptables -A FORWARD -p tcp -d 192.168.0.10 --dport 22 -m state --state NEW,ESTABLISHED,RELATED -j ACCEPT
+iptables -A FORWARD -p tcp -s 192.168.0.10 --sport 22 -m state --state ESTABLISHED -j ACCEPT</code></pre>
+
+        <h3>3.6 Transparent proxy and port redirection</h3>
+        <pre><code># Redirect port 80 traffic to local port 8080 (for example an HTTP proxy)
+iptables -t nat -A PREROUTING -i eth0 -p tcp --dport 80 -j REDIRECT --to-ports 8080</code></pre>
+
+        <h3>3.7 Logging and rate limiting</h3>
+        <pre><code>iptables -A INPUT -p tcp --dport 22 -m limit --limit 3/min -j LOG --log-prefix "SSH attempt: "
+iptables -A INPUT -p icmp -m limit --limit 1/s --limit-burst 5 -j ACCEPT
+iptables -A INPUT -p icmp -j DROP</code></pre>
+
+        <h3>3.8 Save and restore</h3>
+        <pre><code>iptables-save &gt; /etc/iptables/rules.v4
+ip6tables-save &gt; /etc/iptables/rules.v6
+iptables-restore &lt; /etc/iptables/rules.v4
+ip6tables-restore &lt; /etc/iptables/rules.v6</code></pre>
+
+        <h2>4. Scenario examples</h2>
+        <h3>Scenario A: allow SSH only from a specific subnet</h3>
+        <pre><code>iptables -P INPUT DROP
+iptables -P FORWARD DROP
+iptables -P OUTPUT ACCEPT
+iptables -A INPUT -i lo -j ACCEPT
+iptables -A INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT
+iptables -A INPUT -p tcp --dport 22 -s 192.168.1.0/24 -m state --state NEW -j ACCEPT
+iptables -A INPUT -j LOG --log-prefix "DROP INPUT: "</code></pre>
+
+        <h3>Scenario B: SNAT and firewall for a dual-NIC gateway</h3>
+        <pre><code># Enable kernel forwarding
+sysctl -w net.ipv4.ip_forward=1
+
+# NAT for outbound traffic
+iptables -t nat -A POSTROUTING -o eth0 -j MASQUERADE
+
+# Forwarding policy
+iptables -A FORWARD -i eth1 -o eth0 -m state --state NEW,ESTABLISHED,RELATED -j ACCEPT
+iptables -A FORWARD -i eth0 -o eth1 -m state --state ESTABLISHED,RELATED -j ACCEPT
+
+# Block unsolicited inbound traffic from the Internet
+iptables -A FORWARD -i eth0 -o eth1 -j DROP</code></pre>
+
+        <h3>Scenario C: IPv6 inbound access limited to ports 80 and 443</h3>
+        <pre><code>ip6tables -P INPUT DROP
+ip6tables -P FORWARD DROP
+ip6tables -P OUTPUT ACCEPT
+ip6tables -A INPUT -i lo -j ACCEPT
+ip6tables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+ip6tables -A INPUT -p tcp --dport 80 -j ACCEPT
+ip6tables -A INPUT -p tcp --dport 443 -j ACCEPT</code></pre>
+
+        <h3>Scenario D: limit concurrent connections from a single IP</h3>
+        <pre><code>iptables -A INPUT -p tcp --syn --dport 80 -m connlimit --connlimit-above 50 --connlimit-mask 32 -j REJECT</code></pre>
+
+        <h2>5. Troubleshooting tips</h2>
+        <ol>
+          <li>
+            <strong>Rules conflict with nftables</strong>: on modern kernels,
+            check which backend is active with <code>iptables -V</code>; install
+            <code>iptables-legacy</code> if you need the legacy backend.
+          </li>
+          <li>
+            <strong>Module unavailable</strong>: errors such as
+            <code>-m conntrack</code> failing usually mean the
+            <code>nf_conntrack</code> module is not loaded or the matching
+            package is missing.
+          </li>
+          <li>
+            <strong>Rule order</strong>: iptables evaluates rules in order. Use
+            <code>--line-numbers</code> to inspect positions and
+            <code>-I</code>/<code>-R</code> to adjust them.
+          </li>
+          <li>
+            <strong>Debugging</strong>: use the <code>LOG</code> target and
+            inspect <code>dmesg</code> or <code>/var/log/messages</code> to see
+            which packets are being processed or dropped.
+          </li>
+          <li>
+            <strong>Persistence</strong>: rules must be reloaded after a reboot.
+            Use <code>iptables-save</code> with <code>systemd</code>,
+            <code>/etc/rc.local</code>, or your distribution's
+            <code>netfilter-persistent</code> tooling.
+          </li>
+        </ol>
+
+        <h2>6. Further reading</h2>
+        <ul>
+          <li><code>man iptables</code> and <code>man ip6tables</code></li>
+          <li><code>man iptables-extensions</code></li>
+          <li>Official Netfilter documentation at netfilter.org</li>
+        </ul>
+        <p class="note">
+          With iptables-web you can run these commands from the Web UI, observe
+          their effect, and export or import rule sets to reduce the learning
+          curve.
+        </p>
+      </div>
+    </div>
+  </body>
+</html>
