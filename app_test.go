@@ -6,10 +6,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -194,6 +197,95 @@ func decodeEnvelope(t *testing.T, rec *httptest.ResponseRecorder) envelope {
 		t.Fatalf("response is not JSON: %v; body=%s", err, rec.Body.String())
 	}
 	return env
+}
+
+func clearIPTWebEnv(t *testing.T) {
+	t.Helper()
+	keys := []string{
+		"IPT_WEB_ADDRESS", "IPT_WEB_USERNAME", "IPT_WEB_PASSWORD",
+		"IPT_WEB_TLS_CERT", "IPT_WEB_TLS_KEY", "IPT_WEB_ENABLE_EXEC",
+		"IPT_WEB_HSTS", "IPT_WEB_TRUSTED_PROXIES", "IPT_WEB_SAVE_V4",
+		"IPT_WEB_SAVE_V6", "IPT_WEB_RESTORE_ON_START",
+	}
+	for _, key := range keys {
+		if value, ok := os.LookupEnv(key); ok {
+			t.Cleanup(func() { _ = os.Setenv(key, value) })
+		} else {
+			t.Cleanup(func() { _ = os.Unsetenv(key) })
+		}
+		_ = os.Unsetenv(key)
+	}
+}
+
+func TestLoadConfigDefaults(t *testing.T) {
+	clearIPTWebEnv(t)
+
+	cfg, err := loadConfig(nil)
+	if err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+	if cfg.Address != "127.0.0.1:10001" {
+		t.Fatalf("default address = %q, want 127.0.0.1:10001", cfg.Address)
+	}
+	if cfg.EnableExec {
+		t.Fatal("raw exec must be disabled by default")
+	}
+	if cfg.HSTS || cfg.RestoreOnStart {
+		t.Fatalf("unexpected enabled boolean defaults: %+v", cfg)
+	}
+	if cfg.SaveV4Path != "" || cfg.SaveV6Path != "" || len(cfg.TrustedProxies) != 0 {
+		t.Fatalf("unexpected optional defaults: %+v", cfg)
+	}
+	if cfg.Username != "admin" || !cfg.PasswordGenerated || len(cfg.Password) < 32 {
+		t.Fatalf("unexpected credentials defaults: %+v", cfg)
+	}
+}
+
+func TestLoadConfigOptionalSettings(t *testing.T) {
+	clearIPTWebEnv(t)
+
+	cfg, err := loadConfig([]string{
+		"-enable-exec",
+		"-hsts",
+		"-trusted-proxies", "127.0.0.1,::1,10.0.0.0/8",
+		"-save-v4", " /var/lib/iptables-web/rules.v4 ",
+		"-save-v6", "/var/lib/iptables-web/rules.v6",
+		"-restore-on-start",
+	})
+	if err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+	if !cfg.EnableExec || !cfg.HSTS || !cfg.RestoreOnStart {
+		t.Fatalf("flags were not applied: %+v", cfg)
+	}
+	if cfg.SaveV4Path != "/var/lib/iptables-web/rules.v4" || cfg.SaveV6Path != "/var/lib/iptables-web/rules.v6" {
+		t.Fatalf("save paths = %q, %q", cfg.SaveV4Path, cfg.SaveV6Path)
+	}
+	if len(cfg.TrustedProxies) != 3 {
+		t.Fatalf("trusted proxies = %d, want 3", len(cfg.TrustedProxies))
+	}
+	if !cfg.TrustedProxies[0].Contains(net.ParseIP("127.0.0.1")) ||
+		!cfg.TrustedProxies[1].Contains(net.ParseIP("::1")) ||
+		!cfg.TrustedProxies[2].Contains(net.ParseIP("10.1.2.3")) {
+		t.Fatalf("unexpected parsed trusted proxies: %+v", cfg.TrustedProxies)
+	}
+
+	t.Setenv("IPT_WEB_HSTS", "not-a-bool")
+	if _, err := loadConfig(nil); err == nil {
+		t.Fatal("expected error for invalid IPT_WEB_HSTS")
+	}
+	t.Setenv("IPT_WEB_HSTS", "false")
+	t.Setenv("IPT_WEB_RESTORE_ON_START", "not-a-bool")
+	if _, err := loadConfig(nil); err == nil {
+		t.Fatal("expected error for invalid IPT_WEB_RESTORE_ON_START")
+	}
+	t.Setenv("IPT_WEB_RESTORE_ON_START", "false")
+	for _, bad := range []string{"not-an-ip", "127.0.0.1/33", "127.0.0.1,bad"} {
+		t.Setenv("IPT_WEB_TRUSTED_PROXIES", bad)
+		if _, err := loadConfig(nil); err == nil {
+			t.Fatalf("expected error for invalid trusted proxies %q", bad)
+		}
+	}
 }
 
 func TestLoadConfig(t *testing.T) {
@@ -525,6 +617,9 @@ func TestJSONDecodingValidation(t *testing.T) {
 	}{
 		{"form content type", "application/x-www-form-urlencoded", `table=filter`, http.StatusUnsupportedMediaType},
 		{"missing content type", "", `{"table":"filter"}`, http.StatusUnsupportedMediaType},
+		{"jsonp content type", "application/jsonp", `{"table":"filter"}`, http.StatusUnsupportedMediaType},
+		{"json suffix content type", "application/json-sec", `{"table":"filter"}`, http.StatusUnsupportedMediaType},
+		{"malformed content type", "application/json; charset", `{"table":"filter"}`, http.StatusUnsupportedMediaType},
 		{"malformed json", "application/json", `{`, http.StatusBadRequest},
 		{"unknown field", "application/json", `{"table":"filter","unknown":true}`, http.StatusBadRequest},
 		{"trailing json", "application/json", `{"table":"filter"}{"table":"nat"}`, http.StatusBadRequest},
@@ -559,6 +654,15 @@ func TestJSONDecodingValidation(t *testing.T) {
 	}
 	if len(fake.calls) != 0 {
 		t.Fatalf("invalid requests must not reach iptables, calls=%v", fake.calls)
+	}
+
+	rec = doRequest(h, http.MethodPost, "/flushRule", `{"table":"filter"}`, func(req *http.Request) {
+		withAuth(req)
+		req.Header.Set("X-Requested-With", "iptables-web")
+		req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("content type with charset status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -874,6 +978,129 @@ func TestSecurityHeadersStaticAndDocs(t *testing.T) {
 	}
 }
 
+func TestHSTSBehindReverseProxy(t *testing.T) {
+	cfg := testConfig()
+	cfg.HSTS = true
+	h := newTestHandler(t, cfg, &fakeIptables{}, nil)
+	rec := doRequest(h, http.MethodGet, "/config", "", withAuth)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if got := rec.Header().Get("Strict-Transport-Security"); got == "" {
+		t.Fatal("expected HSTS header when IPT_WEB_HSTS is enabled")
+	}
+}
+
+func TestSaveRulesEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	v4Path := filepath.Join(dir, "rules.v4")
+	cfg := testConfig()
+	cfg.SaveV4Path = v4Path
+
+	fake := &fakeIptables{exportResult: "*filter\n:INPUT ACCEPT [0:0]\nCOMMIT"}
+	h := newTestHandler(t, cfg, fake, fake)
+
+	rec := doRequest(h, http.MethodGet, "/config", "", withAuth)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("config status = %d", rec.Code)
+	}
+	var flags map[string]bool
+	if err := json.Unmarshal(decodeEnvelope(t, rec).Data, &flags); err != nil {
+		t.Fatalf("decode config: %v", err)
+	}
+	if !flags["saveV4"] || flags["saveV6"] {
+		t.Fatalf("config save flags = %v", flags)
+	}
+
+	rec = postJSON(h, "/saveRules", `{"protocol":"ipv4"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("saveRules status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	if fake.lastCall() != "export||" {
+		t.Fatalf("saveRules export call = %q", fake.lastCall())
+	}
+	var result struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal(decodeEnvelope(t, rec).Data, &result); err != nil || result.Path != v4Path {
+		t.Fatalf("saveRules data path = %q, err=%v", result.Path, err)
+	}
+	content, err := os.ReadFile(v4Path)
+	if err != nil {
+		t.Fatalf("read saved rules: %v", err)
+	}
+	if string(content) != "*filter\n:INPUT ACCEPT [0:0]\nCOMMIT\n" {
+		t.Fatalf("saved rules = %q", content)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(v4Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := info.Mode().Perm(); perm != 0o600 {
+			t.Fatalf("saved rules mode = %o, want 600", perm)
+		}
+	}
+
+	fake.calls = nil
+	rec = postJSON(h, "/saveRules", `{"protocol":"ipv6"}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("unconfigured saveRules status = %d, want 400", rec.Code)
+	}
+	if len(fake.calls) != 0 {
+		t.Fatalf("unconfigured save must not call iptables, calls=%v", fake.calls)
+	}
+
+	cfg.SaveV4Path = ""
+	h = newTestHandler(t, cfg, fake, fake)
+	rec = postJSON(h, "/saveRules", `{}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("disabled saveRules status = %d, want 400", rec.Code)
+	}
+}
+
+func TestRestoreSavedRules(t *testing.T) {
+	dir := t.TempDir()
+	v4Path := filepath.Join(dir, "rules.v4")
+	if err := os.WriteFile(v4Path, []byte("*filter\nCOMMIT\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v4 := &fakeIptables{}
+	v6 := &fakeIptables{}
+	if err := restoreSavedRules(v4, v6, v4Path, filepath.Join(dir, "missing.v6")); err != nil {
+		t.Fatalf("restoreSavedRules: %v", err)
+	}
+	if v4.lastCall() != "import|*filter\nCOMMIT\n" || len(v6.calls) != 0 {
+		t.Fatalf("restore calls v4=%v v6=%v", v4.calls, v6.calls)
+	}
+
+	// Empty and missing files are skipped without calling iptables.
+	emptyPath := filepath.Join(dir, "empty.v6")
+	if err := os.WriteFile(emptyPath, []byte("  \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v4.calls = nil
+	v6.calls = nil
+	if err := restoreSavedRules(v4, v6, "", emptyPath); err != nil {
+		t.Fatalf("restoreSavedRules empty: %v", err)
+	}
+	if len(v4.calls) != 0 || len(v6.calls) != 0 {
+		t.Fatalf("empty restore must not call iptables: v4=%v v6=%v", v4.calls, v6.calls)
+	}
+
+	if err := restoreSavedRules(v4, nil, v4Path, ""); err != nil {
+		t.Fatalf("unexpected v4 restore error: %v", err)
+	}
+	if err := restoreSavedRules(v4, nil, "", v4Path); err == nil {
+		t.Fatal("expected error restoring IPv6 snapshot without ip6tables")
+	}
+	v4.importErr = errors.New("restore rejected")
+	v4.calls = nil
+	if err := restoreSavedRules(v4, nil, v4Path, ""); err == nil {
+		t.Fatal("expected import error to be returned")
+	}
+}
+
 func TestHSTSWhenTLSConfigured(t *testing.T) {
 	cfg := testConfig()
 	cfg.TLSCert = "cert.pem"
@@ -909,6 +1136,89 @@ func TestClientIP(t *testing.T) {
 	req.RemoteAddr = "unix-socket"
 	if got := clientIP(req); got != "unix-socket" {
 		t.Fatalf("clientIP fallback = %q", got)
+	}
+}
+
+func TestClientIPWithTrustedProxies(t *testing.T) {
+	trusted, err := parseTrustedProxies("127.0.0.1,10.0.0.0/8,::1")
+	if err != nil {
+		t.Fatalf("parseTrustedProxies: %v", err)
+	}
+	cases := []struct {
+		name       string
+		remoteAddr string
+		xff        string
+		want       string
+	}{
+		{"untrusted peer ignores xff", "203.0.113.5:54321", "198.51.100.1", "203.0.113.5"},
+		{"trusted peer uses xff", "127.0.0.1:1234", "198.51.100.7", "198.51.100.7"},
+		{"trusted chain skips trusted hops", "127.0.0.1:1234", "198.51.100.7, 10.1.2.3", "198.51.100.7"},
+		{"rightmost untrusted wins", "127.0.0.1:1234", "10.2.3.4, 198.51.100.8", "198.51.100.8"},
+		{"xff with port", "127.0.0.1:1234", "198.51.100.9:5555", "198.51.100.9"},
+		{"ipv6 trusted peer", "[::1]:4321", "[2001:db8::5]:1234", "2001:db8::5"},
+		{"missing xff falls back to peer", "127.0.0.1:1234", "", "127.0.0.1"},
+		{"invalid xff falls back to peer", "127.0.0.1:1234", "not-an-ip", "127.0.0.1"},
+		{"all trusted returns leftmost", "127.0.0.1:1234", "10.1.1.5, 10.1.1.6", "10.1.1.5"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.RemoteAddr = tc.remoteAddr
+			if tc.xff != "" {
+				req.Header.Set("X-Forwarded-For", tc.xff)
+			}
+			if got := clientIPWithTrusted(req, trusted); got != tc.want {
+				t.Fatalf("clientIPWithTrusted = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAuthRateLimitBehindTrustedProxy(t *testing.T) {
+	cfg := testConfig()
+	cfg.TrustedProxies, _ = parseTrustedProxies("127.0.0.1")
+	fake := &fakeIptables{}
+	h := newTestHandler(t, cfg, fake, fake)
+
+	for i := 0; i < authFailureLimit; i++ {
+		rec := doRequest(h, http.MethodGet, "/config", "", func(req *http.Request) {
+			req.RemoteAddr = "127.0.0.1:40000"
+			req.Header.Set("X-Forwarded-For", "198.51.100.10")
+			req.SetBasicAuth("admin", "wrong-password")
+		})
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("failure %d status = %d, want 401", i+1, rec.Code)
+		}
+	}
+	rec := doRequest(h, http.MethodGet, "/config", "", func(req *http.Request) {
+		req.RemoteAddr = "127.0.0.1:40001"
+		req.Header.Set("X-Forwarded-For", "198.51.100.10")
+		withAuth(req)
+	})
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("blocked client status = %d, want 429", rec.Code)
+	}
+	rec = doRequest(h, http.MethodGet, "/config", "", func(req *http.Request) {
+		req.RemoteAddr = "127.0.0.1:40002"
+		req.Header.Set("X-Forwarded-For", "198.51.100.11")
+		withAuth(req)
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("other client behind same proxy status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestFailureLimiterCapsEntries(t *testing.T) {
+	l := newFailureLimiter(10, time.Minute)
+	l.maxEntries = 2
+	l.Fail("192.0.2.1")
+	l.Fail("192.0.2.2")
+	l.Fail("192.0.2.3")
+	l.mu.Lock()
+	n := len(l.failures)
+	l.mu.Unlock()
+	if n > 2 {
+		t.Fatalf("failure map has %d entries, want at most 2", n)
 	}
 }
 

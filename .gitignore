@@ -4,6 +4,7 @@ node_modules
 /web/dist
 /.env
 /certs
+/rules
 
 # Editor directories and files
 .idea

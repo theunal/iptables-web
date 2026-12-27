@@ -2,26 +2,37 @@ name: iptables-web
 
 services:
   iptables-web:
-    image: ${IPT_WEB_IMAGE:-docker.io/theunal/iptables-web:latest}
+    image: ${IPT_WEB_IMAGE:-theunal/iptables-web:latest}
     build:
       context: .
       args:
         VERSION: ${IPT_WEB_VERSION:-dev}
         BUILD_DATE: ${IPT_WEB_BUILD_DATE:-unknown}
     container_name: iptables-web
-    privileged: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
     network_mode: host
     restart: unless-stopped
     environment:
-      IPT_WEB_ADDRESS: ${IPT_WEB_ADDRESS:-:10001}
+      IPT_WEB_ADDRESS: ${IPT_WEB_ADDRESS:-127.0.0.1:10001}
       IPT_WEB_USERNAME: ${IPT_WEB_USERNAME:-admin}
       IPT_WEB_PASSWORD: ${IPT_WEB_PASSWORD:-}
-      IPT_WEB_ENABLE_EXEC: ${IPT_WEB_ENABLE_EXEC:-true}
+      IPT_WEB_ENABLE_EXEC: ${IPT_WEB_ENABLE_EXEC:-false}
+      IPT_WEB_HSTS: ${IPT_WEB_HSTS:-false}
+      IPT_WEB_TRUSTED_PROXIES: ${IPT_WEB_TRUSTED_PROXIES:-}
+      IPT_WEB_SAVE_V4: ${IPT_WEB_SAVE_V4:-}
+      IPT_WEB_SAVE_V6: ${IPT_WEB_SAVE_V6:-}
+      IPT_WEB_RESTORE_ON_START: ${IPT_WEB_RESTORE_ON_START:-false}
       IPT_WEB_TLS_CERT: ${IPT_WEB_TLS_CERT:-}
       IPT_WEB_TLS_KEY: ${IPT_WEB_TLS_KEY:-}
     volumes:
       # Optional: put TLS certificates in ./certs and set IPT_WEB_TLS_* to /certs/<file>.
       - ./certs:/certs:ro
+      # Optional: saved rule snapshots (set IPT_WEB_SAVE_V4=/var/lib/iptables-web/rules.v4 etc.).
+      - ./rules:/var/lib/iptables-web
     healthcheck:
       test: ["CMD", "bash", "-c", "port=\"$${IPT_WEB_ADDRESS##*:}\"; exec 3<>/dev/tcp/127.0.0.1/$$port"]
       interval: 30s

@@ -77,6 +77,15 @@ export function GlobalActions() {
         <button type="button" class="btn btn-outline btn-block" onClick={() => ctx.zeroTable(ctx.table())}>
           {ctx.t('zeroCurrentTable')}
         </button>
+        <button
+          type="button"
+          class="btn btn-outline btn-block"
+          disabled={!ctx.canSaveRules()}
+          title={ctx.canSaveRules() ? undefined : ctx.t('saveRulesDisabled')}
+          onClick={() => ctx.saveRules()}
+        >
+          {ctx.t('saveRules')}
+        </button>
         <button type="button" class="btn btn-outline btn-block" onClick={() => ctx.viewTable(ctx.table())}>
           {ctx.t('viewTable')}
         </button>

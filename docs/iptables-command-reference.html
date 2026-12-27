@@ -310,7 +310,10 @@ ip6tables -A INPUT -p tcp --dport 443 -j ACCEPT</code></pre>
             <strong>Persistence</strong>: rules must be reloaded after a reboot.
             Use <code>iptables-save</code> with <code>systemd</code>,
             <code>/etc/rc.local</code>, or your distribution's
-            <code>netfilter-persistent</code> tooling.
+            <code>netfilter-persistent</code> tooling. With iptables-web,
+            configure <code>IPT_WEB_SAVE_V4</code>/<code>IPT_WEB_SAVE_V6</code>,
+            save a snapshot from the sidebar, and optionally enable
+            <code>IPT_WEB_RESTORE_ON_START=true</code>.
           </li>
         </ol>
 

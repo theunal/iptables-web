@@ -52,10 +52,23 @@ func main() {
 	if err != nil {
 		log.Fatal("init ipv4 iptables failed: ", err)
 	}
-	ipv6, err := iptables.NewIPV6()
+	if _, err := ipv4.Version(); err != nil {
+		log.Fatal("init ipv4 iptables failed: ", err)
+	}
+	var ipv6 iptables.Iptableser
+	v6cmd, err := iptables.NewIPV6()
 	if err != nil {
 		log.Println("init ipv6 iptables failed:", err)
-		ipv6 = nil
+	} else if _, err := v6cmd.Version(); err != nil {
+		log.Println("init ipv6 iptables failed:", err)
+	} else {
+		ipv6 = v6cmd
+	}
+
+	if cfg.RestoreOnStart {
+		if err := restoreSavedRules(ipv4, ipv6, cfg.SaveV4Path, cfg.SaveV6Path); err != nil {
+			log.Fatal("restore saved rules failed: ", err)
+		}
 	}
 
 	app, err := newApp(ipv4, ipv6, cfg)

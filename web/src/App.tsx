@@ -27,7 +27,9 @@ export function App() {
   const [loading, setLoading] = createSignal(true);
   const [error, setError] = createSignal<string | null>(null);
   const [version, setVersion] = createSignal('');
-  const [enableExec, setEnableExec] = createSignal(true);
+  const [enableExec, setEnableExec] = createSignal(false);
+  const [saveV4, setSaveV4] = createSignal(false);
+  const [saveV6, setSaveV6] = createSignal(false);
   const [modal, setModal] = createSignal<ModalState>(null);
   const [toasts, setToasts] = createSignal<ToastMessage[]>([]);
 
@@ -369,8 +371,20 @@ export function App() {
           kind: 'output',
           title: t('savedChainTitle', { table: tbl, chain, protocol: p }),
           content,
-          filename: `${commandBinary(p)}-${tbl}-${chain}.rules`,
+          filename: `${commandBinary(p)}-${tbl}-${chain}.txt`,
         });
+      } catch (err) {
+        notifyError(err);
+      }
+    })();
+  };
+
+  const saveRules = () => {
+    const p = protocol();
+    void (async () => {
+      try {
+        const result = await api.saveRules(p);
+        notify('success', t('saveRulesSuccess', { path: result.path }));
       } catch (err) {
         notifyError(err);
       }
@@ -457,6 +471,8 @@ export function App() {
     error,
     version,
     enableExec,
+    canSaveRules: () => (protocol() === 'ipv6' ? saveV6() : saveV4()),
+    saveRules,
     refresh,
     insertRule,
     appendRule,
@@ -488,7 +504,11 @@ export function App() {
 
     void api
       .config()
-      .then((cfg) => setEnableExec(cfg.enableExec))
+      .then((cfg) => {
+        setEnableExec(Boolean(cfg.enableExec));
+        setSaveV4(Boolean(cfg.saveV4));
+        setSaveV6(Boolean(cfg.saveV6));
+      })
       .catch(() => {});
     void api
       .version(protocol())

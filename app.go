@@ -27,9 +27,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -45,6 +48,7 @@ const (
 	maxCommandReqSize = 16 << 10
 	authFailureLimit  = 10
 	authFailureWindow = time.Minute
+	maxFailureEntries = 4096
 )
 
 var errUnavailable = errors.New("iptables not available")
@@ -57,6 +61,7 @@ type App struct {
 	indexHTML []byte
 	favicon   []byte
 	limiter   *failureLimiter
+	cmdMu     sync.Mutex
 }
 
 func newApp(ipv4, ipv6 iptables.Iptableser, cfg Config) (*App, error) {
@@ -100,6 +105,7 @@ func (a *App) handler() http.Handler {
 	mux.HandleFunc("POST /insertRule", a.handleInsertRule)
 	mux.HandleFunc("POST /appendRule", a.handleAppendRule)
 	mux.HandleFunc("POST /replaceRule", a.handleReplaceRule)
+	mux.HandleFunc("POST /saveRules", a.handleSaveRules)
 
 	mux.Handle("GET /assets/", cacheControl(http.StripPrefix("/", http.FileServer(http.FS(a.distFS)))))
 	mux.HandleFunc("GET /favicon.svg", a.handleFavicon)
@@ -110,10 +116,23 @@ func (a *App) handler() http.Handler {
 	mux.HandleFunc("GET /", a.handleIndex)
 
 	var h http.Handler = mux
+	h = a.serializeMutations(h)
 	h = a.csrfMiddleware(h)
 	h = a.authMiddleware(h)
 	h = a.securityHeaders(h)
 	return h
+}
+
+// serializeMutations prevents concurrent read-modify-write operations from
+// racing on rule numbers and the xtables lock.
+func (a *App) serializeMutations(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			a.cmdMu.Lock()
+			defer a.cmdMu.Unlock()
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 type apiResponse struct {
@@ -138,8 +157,9 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) (int, error) {
-	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
-	if !strings.HasPrefix(ct, "application/json") {
+	ct := strings.TrimSpace(r.Header.Get("Content-Type"))
+	mediaType, _, err := mime.ParseMediaType(ct)
+	if err != nil || !strings.EqualFold(mediaType, "application/json") {
 		return http.StatusUnsupportedMediaType, errors.New("Content-Type must be application/json")
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
@@ -212,7 +232,11 @@ func (a *App) handleVersion(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleConfig(w http.ResponseWriter, _ *http.Request) {
-	writeOK(w, map[string]bool{"enableExec": a.cfg.EnableExec})
+	writeOK(w, map[string]bool{
+		"enableExec": a.cfg.EnableExec,
+		"saveV4":     a.cfg.SaveV4Path != "",
+		"saveV6":     a.cfg.SaveV6Path != "",
+	})
 }
 
 type tableChainRequest struct {
@@ -502,6 +526,115 @@ func (a *App) handleReplaceRule(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, nil)
 }
 
+func (a *App) handleSaveRules(w http.ResponseWriter, r *http.Request) {
+	var req protocolRequest
+	if !a.decodable(w, r, &req) {
+		return
+	}
+	ipc, ok := a.pickAndWrite(w, req.Protocol)
+	if !ok {
+		return
+	}
+	path, err := a.savePathFor(req.Protocol)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	content, err := ipc.Export("", "")
+	if err != nil {
+		a.writeCommandError(w, err)
+		return
+	}
+	if err := writeFileAtomic(path, content); err != nil {
+		writeError(w, http.StatusInternalServerError, fmt.Sprintf("save rules: %v", err))
+		return
+	}
+	writeOK(w, map[string]string{"path": path})
+}
+
+func (a *App) savePathFor(protocol string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(protocol)) {
+	case "", "ipv4", "ip4", "4":
+		if a.cfg.SaveV4Path == "" {
+			return "", errors.New("rule persistence is not configured for ipv4 (set IPT_WEB_SAVE_V4)")
+		}
+		return a.cfg.SaveV4Path, nil
+	case "ipv6", "ip6", "6":
+		if a.cfg.SaveV6Path == "" {
+			return "", errors.New("rule persistence is not configured for ipv6 (set IPT_WEB_SAVE_V6)")
+		}
+		return a.cfg.SaveV6Path, nil
+	default:
+		return "", fmt.Errorf("%w: unsupported protocol %q", iptables.ErrInvalidArgument, protocol)
+	}
+}
+
+func restoreSavedRules(ipv4, ipv6 iptables.Iptableser, v4Path, v6Path string) error {
+	items := []struct {
+		name string
+		path string
+		ipc  iptables.Iptableser
+	}{
+		{"IPv4", v4Path, ipv4},
+		{"IPv6", v6Path, ipv6},
+	}
+	for _, item := range items {
+		if item.path == "" {
+			continue
+		}
+		content, err := os.ReadFile(item.path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("read saved %s rules from %s: %w", item.name, item.path, err)
+		}
+		if strings.TrimSpace(string(content)) == "" {
+			continue
+		}
+		if item.ipc == nil {
+			return fmt.Errorf("restore saved %s rules: iptables not available", item.name)
+		}
+		if err := item.ipc.Import(string(content)); err != nil {
+			return fmt.Errorf("restore saved %s rules from %s: %w", item.name, item.path, err)
+		}
+	}
+	return nil
+}
+
+func writeFileAtomic(path, content string) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if !strings.HasSuffix(content, "\n") {
+		content += "\n"
+	}
+	tmp, err := os.CreateTemp(dir, ".iptables-web-rules-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.WriteString(content); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
+}
+
 func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" && r.URL.Path != "/index.html" {
 		http.NotFound(w, r)
@@ -542,7 +675,7 @@ func (a *App) securityHeaders(next http.Handler) http.Handler {
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
-		if a.cfg.TLSCert != "" {
+		if a.cfg.TLSCert != "" || a.cfg.HSTS {
 			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
 		next.ServeHTTP(w, r)
@@ -577,7 +710,7 @@ func (a *App) csrfMiddleware(next http.Handler) http.Handler {
 
 func (a *App) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ip := clientIP(r)
+		ip := clientIPWithTrusted(r, a.cfg.TrustedProxies)
 		if !a.limiter.Allow(ip) {
 			w.Header().Set("Retry-After", "60")
 			writeError(w, http.StatusTooManyRequests, "too many failed authentication attempts")
@@ -604,11 +737,56 @@ func secureEqual(a, b string) bool {
 }
 
 func clientIP(r *http.Request) string {
+	return clientIPWithTrusted(r, nil)
+}
+
+func clientIPWithTrusted(r *http.Request, trusted []*net.IPNet) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	peer := net.ParseIP(host)
+	if peer == nil || !ipInNetworks(peer, trusted) {
+		return host
+	}
+	xff := r.Header.Get("X-Forwarded-For")
+	if strings.TrimSpace(xff) == "" {
+		return host
+	}
+	var fallback string
+	parts := strings.Split(xff, ",")
+	for i := len(parts) - 1; i >= 0; i-- {
+		candidate := strings.TrimSpace(parts[i])
+		if candidate == "" {
+			continue
+		}
+		ipHost := candidate
+		if h, _, err := net.SplitHostPort(candidate); err == nil {
+			ipHost = h
+		}
+		ipHost = strings.Trim(ipHost, "[]")
+		ip := net.ParseIP(ipHost)
+		if ip == nil {
+			return host
+		}
+		fallback = ip.String()
+		if !ipInNetworks(ip, trusted) {
+			return ip.String()
+		}
+	}
+	if fallback != "" {
+		return fallback
 	}
 	return host
+}
+
+func ipInNetworks(ip net.IP, networks []*net.IPNet) bool {
+	for _, network := range networks {
+		if network != nil && network.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 type failureRecord struct {
@@ -617,17 +795,19 @@ type failureRecord struct {
 }
 
 type failureLimiter struct {
-	mu       sync.Mutex
-	failures map[string]*failureRecord
-	max      int
-	window   time.Duration
+	mu         sync.Mutex
+	failures   map[string]*failureRecord
+	max        int
+	window     time.Duration
+	maxEntries int
 }
 
 func newFailureLimiter(max int, window time.Duration) *failureLimiter {
 	return &failureLimiter{
-		failures: make(map[string]*failureRecord),
-		max:      max,
-		window:   window,
+		failures:   make(map[string]*failureRecord),
+		max:        max,
+		window:     window,
+		maxEntries: maxFailureEntries,
 	}
 }
 
@@ -651,16 +831,31 @@ func (l *failureLimiter) Fail(ip string) {
 	now := time.Now()
 	rec, ok := l.failures[ip]
 	if !ok || now.After(rec.reset) {
+		l.pruneLocked(now)
 		l.failures[ip] = &failureRecord{count: 1, reset: now.Add(l.window)}
 	} else {
 		rec.count++
 	}
-	if len(l.failures) > 4096 {
-		for key, entry := range l.failures {
-			if now.After(entry.reset) {
-				delete(l.failures, key)
-			}
+}
+
+func (l *failureLimiter) pruneLocked(now time.Time) {
+	limit := l.maxEntries
+	if limit <= 0 {
+		limit = maxFailureEntries
+	}
+	if len(l.failures) < limit {
+		return
+	}
+	for key, entry := range l.failures {
+		if now.After(entry.reset) {
+			delete(l.failures, key)
 		}
+	}
+	for key := range l.failures {
+		if len(l.failures) < limit {
+			break
+		}
+		delete(l.failures, key)
 	}
 }
 

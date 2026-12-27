@@ -12,7 +12,7 @@ BUILD_DATE := $(shell date -u '+%Y-%m-%dT%H:%M:%SZ')
 
 LDFLAGS := -s -w -X main.BuildVersion=$(COMMIT_HASH) -X main.BuildDate=$(BUILD_DATE)
 
-.PHONY: all web-install web-build test release run docker-build deploy pull logs down images clean
+.PHONY: all web-install web-build test build-binary release run docker-build deploy pull logs down images clean
 
 all: release
 
@@ -29,8 +29,11 @@ test: web-build
 	go vet ./...
 	go test ./...
 
-release: web-build
+build-binary:
 	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_FILE) .
+
+release: web-build
+	$(MAKE) build-binary GOOS=$(GOOS) GOARCH=$(GOARCH) BIN_FILE=$(BIN_FILE)
 
 run: web-build
 	go run . $(ARGS)

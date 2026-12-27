@@ -458,7 +458,17 @@ func (i *IptablesV4CMD) Import(rule string) error {
 	return err
 }
 
+func withWaitFlag(args []string) []string {
+	isVersion := len(args) == 1 && (args[0] == "--version" || args[0] == "-V")
+	hasWait := len(args) > 0 && (args[0] == "-w" || args[0] == "--wait")
+	if isVersion || hasWait {
+		return args
+	}
+	return append([]string{"-w"}, args...)
+}
+
 func (i *IptablesV4CMD) iptables(args ...string) (string, error) {
+	args = withWaitFlag(args)
 	out, err := runCommand(i.binary, args...)
 	if err != nil {
 		return "", fmt.Errorf("exec: [%s %s] err: %v", i.binary, strings.Join(args, " "), err)
@@ -477,7 +487,7 @@ func (i *IptablesV4CMD) iptablesSave(args ...string) (string, error) {
 
 func (i *IptablesV4CMD) iptablesRestore(rule string) (string, error) {
 	var outBuf, errBuf bytes.Buffer
-	cmd := exec.Command(i.restoreBinary)
+	cmd := exec.Command(i.restoreBinary, "-w")
 	cmd.Stdin = strings.NewReader(rule)
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &errBuf

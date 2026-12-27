@@ -37,6 +37,7 @@ export default defineConfig({
       '/insertRule': 'http://127.0.0.1:10001',
       '/appendRule': 'http://127.0.0.1:10001',
       '/replaceRule': 'http://127.0.0.1:10001',
+      '/saveRules': 'http://127.0.0.1:10001',
       '/docs': 'http://127.0.0.1:10001',
     },
   },

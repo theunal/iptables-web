@@ -3,6 +3,7 @@ import {
   type AppConfig,
   type ListRuleResponse,
   type Protocol,
+  type SaveRulesResponse,
   type TableName,
 } from './types';
 
@@ -148,6 +149,9 @@ export const api = {
     rule: string,
   ): Promise<null> {
     return post<null>('/replaceRule', protocol, { table, chain, id, rule });
+  },
+  saveRules(protocol: Protocol): Promise<SaveRulesResponse> {
+    return post<SaveRulesResponse>('/saveRules', protocol);
   },
 };
 

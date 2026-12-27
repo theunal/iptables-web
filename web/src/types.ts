@@ -47,6 +47,12 @@ export interface ListRuleResponse {
 
 export interface AppConfig {
   enableExec: boolean;
+  saveV4: boolean;
+  saveV6: boolean;
+}
+
+export interface SaveRulesResponse {
+  path: string;
 }
 
 export class ApiError extends Error {

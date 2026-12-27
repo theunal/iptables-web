@@ -157,7 +157,7 @@ iptables -A INPUT -p tcp --syn --dport 80 -m connlimit --connlimit-above 50 --co
 2. **Module unavailable**: errors such as `-m conntrack` failing usually mean the `nf_conntrack` module is not loaded or the matching package is missing.
 3. **Rule order**: iptables evaluates rules in order. Use `--line-numbers` to inspect positions and `-I`/`-R` to adjust them.
 4. **Debugging**: use the `LOG` target and inspect `dmesg` or `/var/log/messages` to see which packets are being processed or dropped.
-5. **Persistence**: rules must be reloaded after a reboot. Use `iptables-save` with `systemd`, `/etc/rc.local`, or your distribution's `netfilter-persistent` tooling.
+5. **Persistence**: rules must be reloaded after a reboot. Use `iptables-save` with `systemd`, `/etc/rc.local`, or your distribution's `netfilter-persistent` tooling. With iptables-web, configure `IPT_WEB_SAVE_V4`/`IPT_WEB_SAVE_V6`, save a snapshot from the sidebar, and optionally enable `IPT_WEB_RESTORE_ON_START=true`.
 
 ## 6. Further reading
 

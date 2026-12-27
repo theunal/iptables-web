@@ -111,7 +111,7 @@ func TestParseColumn(t *testing.T) {
 	t.Run("list", func(t *testing.T) {
 		list := []string{
 			`2      126  7560 MASQUERADE  all  --  *      !br-152b31f15eed  172.19.0.0/16        0.0.0.0/0  `,
-			`2      126  7560 MASQUERADE  all  --  *      !br-152b31f15eed  172.19.0.0/16        0.0.0.0/0  `,
+			`1       31  1860 DOCKER     all  --  *      *       0.0.0.0/0           !127.0.0.0/8          ADDRTYPE match dst-type LOCAL`,
 			`3        0     0 MASQUERADE  tcp  --  *      *       172.19.0.8           172.19.0.8           tcp dpt:8083`,
 		}
 		csl, err := parseColumn(list)

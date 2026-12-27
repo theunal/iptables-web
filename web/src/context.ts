@@ -15,6 +15,8 @@ export interface AppContextValue {
   error: Accessor<string | null>;
   version: Accessor<string>;
   enableExec: Accessor<boolean>;
+  canSaveRules(): boolean;
+  saveRules(): void;
   refresh(): void;
   insertRule(table: TableName, chain: string): void;
   appendRule(table: TableName, chain: string): void;
