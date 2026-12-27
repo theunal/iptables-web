@@ -28,7 +28,7 @@ test: web-build
 	go test ./...
 
 release: web-build
-	CGO_ENABLED=0 go build -trimpath $(LDFLAGS) -o $(BIN_FILE) .
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_FILE) .
 
 run: web-build
 	go run . $(ARGS)

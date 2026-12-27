@@ -42,7 +42,7 @@
 | Privileges | `root` or `CAP_NET_ADMIN`; Docker needs `--privileged --net=host`. |
 | Runtime commands | `iptables`, `iptables-save`, `iptables-restore`; `ip6tables`, `ip6tables-save`, `ip6tables-restore` for IPv6. |
 | Go toolchain (build only) | Go 1.27.4 (see `go.mod`). |
-| Node.js toolchain (build only) | Node.js 24 or newer with npm (for the SolidJS frontend). |
+| Node.js toolchain (build only) | Node.js 26 or newer with npm (for the SolidJS frontend). |
 
 ## Installation
 
@@ -51,7 +51,7 @@
 CI publishes a multi-architecture image (`linux/amd64` and `linux/arm64`) to Docker Hub:
 
 ```bash
-docker pull docker.io/theunal/iptables-web:latest
+docker pull theunal/iptables-web:latest
 ```
 
 Run it:
@@ -65,7 +65,7 @@ docker run -d \
   -e IPT_WEB_ADDRESS=:10001 \
   -e IPT_WEB_USERNAME=admin \
   -e IPT_WEB_PASSWORD='change-me-to-a-long-secret' \
-  docker.io/theunal/iptables-web:latest
+  theunal/iptables-web:latest
 ```
 
 - `--privileged --net=host` lets the container manage the host firewall and binds the service directly to the host network.
@@ -78,7 +78,7 @@ docker run -d \
 
 The repository includes `.github/workflows/docker.yml`, `compose.yaml`, and `.env.example`. CI tests the project and publishes images to Docker Hub; it does **not** connect to or deploy anything on a server.
 
-- On every push to `main` and on `v*` tags, GitHub Actions runs `make test` (frontend build, `go vet`, `go test`), builds a multi-arch image, and pushes it to `docker.io/<DOCKERHUB_USERNAME>/iptables-web` (`latest` on `main`, `sha-*` on every push, and semver tags for `v*` releases).
+- On every push to `main` and on `v*` tags, GitHub Actions runs `make test` (frontend build, `go vet`, `go test`), builds a multi-arch image, and pushes it to `theunal/iptables-web` (`latest` on `main`, `sha-*` on every push, and semver tags for `v*` releases).
 - Pull requests run tests and build the image without pushing.
 - No SSH deploy job or server secrets exist in the workflow.
 
@@ -89,7 +89,7 @@ Required GitHub secrets (**Settings → Secrets and variables → Actions → Ne
 | `DOCKERHUB_USERNAME` | Docker Hub username or organization; also used as the image namespace. |
 | `DOCKERHUB_TOKEN` | Docker Hub access token with **Read & Write** permissions (Docker Hub → Account Settings → Security → New Access Token). |
 
-The `docker.io/<DOCKERHUB_USERNAME>/iptables-web` repository is created on the first push (public by default). Check progress under the **Actions** tab and the new tags on Docker Hub.
+The `theunal/iptables-web` repository is created on the first push (public by default). Check progress under the **Actions** tab and the new tags on Docker Hub.
 
 Manual server setup and updates with Compose (no automatic deployment):
 
@@ -98,7 +98,7 @@ git clone https://github.com/theunal/iptables-web.git /opt/iptables-web
 cd /opt/iptables-web
 cp .env.example .env
 chmod 600 .env
-# Edit .env: set IPT_WEB_IMAGE to docker.io/<DOCKERHUB_USERNAME>/iptables-web:latest,
+# Edit .env: set IPT_WEB_IMAGE to theunal/iptables-web:latest,
 # IPT_WEB_PASSWORD, IPT_WEB_ADDRESS, TLS paths, ...
 docker compose pull
 docker compose up -d
@@ -116,7 +116,7 @@ Docker Compose environment variables (`.env`):
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `IPT_WEB_IMAGE` | `docker.io/theunal/iptables-web:latest` | Image pulled from Docker Hub; set to your Docker Hub namespace. |
+| `IPT_WEB_IMAGE` | `theunal/iptables-web:latest` | Image pulled from Docker Hub; set to your Docker Hub namespace. |
 | `IPT_WEB_ADDRESS` | `:10001` | Listen address; use `127.0.0.1:10001` behind a reverse proxy. |
 | `IPT_WEB_USERNAME` | `admin` | Basic Auth username. |
 | `IPT_WEB_PASSWORD` | *(empty → generated)* | Basic Auth password; if empty, read the generated password from `docker compose logs iptables-web`. |
@@ -129,7 +129,7 @@ GitHub configuration checklist:
 
 1. Push the repository to GitHub with Actions enabled; the workflow runs automatically on pushes to `main` and `v*` tags.
 2. Add the `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` secrets described above. The workflow uses them only for `docker login` and image tags; no server credentials are required.
-3. Make sure your Docker Hub namespace matches `DOCKERHUB_USERNAME` (the image is pushed as `docker.io/<DOCKERHUB_USERNAME>/iptables-web`).
+3. Make sure your Docker Hub namespace matches `DOCKERHUB_USERNAME` (the image is pushed as `theunal/iptables-web`).
 4. Set `IPT_WEB_IMAGE` on servers to the same image name so `docker compose pull` fetches the new versions.
 
 ### Binary
@@ -149,7 +149,7 @@ generated password for user "admin": <random-password>
 
 ### Build from source
 
-Requirements: Go 1.27.4 and Node.js 24+ with npm.
+Requirements: Go 1.27.4 and Node.js 26+ with npm.
 
 ```bash
 git clone https://github.com/theunal/iptables-web.git

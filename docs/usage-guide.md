@@ -19,16 +19,16 @@ This guide is for administrators who deploy and operate iptables-web. It covers 
 | Privileges | Root or equivalent (`CAP_NET_ADMIN`); Docker requires `--privileged --net=host`. |
 | Commands | `iptables`, `iptables-save`, `iptables-restore`; the same set with `ip6tables` for IPv6. |
 | Go toolchain (build only) | Go 1.27.4, as declared in `go.mod`. |
-| Node.js toolchain (build only) | Node.js 24+ with npm for the SolidJS frontend. |
+| Node.js toolchain (build only) | Node.js 26+ with npm for the SolidJS frontend. |
 
 ## 3. Deployment
 
 ### 3.1 Docker (recommended)
 
-CI tests the project and publishes a multi-arch image (`linux/amd64` and `linux/arm64`) to Docker Hub as `docker.io/<DOCKERHUB_USERNAME>/iptables-web` on every push to `main` and on `v*` tags. The workflow does not deploy anything to a server; it only builds and pushes images.
+CI tests the project and publishes a multi-arch image (`linux/amd64` and `linux/arm64`) to Docker Hub as `theunal/iptables-web` on every push to `main` and on `v*` tags. The workflow does not deploy anything to a server; it only builds and pushes images.
 
 ```bash
-docker pull docker.io/theunal/iptables-web:latest
+docker pull theunal/iptables-web:latest
 
 docker run -d \
   --name iptables-web \
@@ -38,7 +38,7 @@ docker run -d \
   -e IPT_WEB_ADDRESS=:10001 \
   -e IPT_WEB_USERNAME=admin \
   -e IPT_WEB_PASSWORD='change-me-to-a-long-secret' \
-  docker.io/theunal/iptables-web:latest
+  theunal/iptables-web:latest
 ```
 
 - `--privileged --net=host` gives the container access to the host firewall and host networking.
@@ -61,7 +61,7 @@ CI never connects to servers. To run or update a server manually with `compose.y
 ```bash
 git clone https://github.com/theunal/iptables-web.git /opt/iptables-web
 cd /opt/iptables-web
-cp .env.example .env    # set IPT_WEB_IMAGE=docker.io/<your-dockerhub-user>/iptables-web:latest and credentials
+cp .env.example .env    # set IPT_WEB_IMAGE=theunal/iptables-web:latest and credentials
 docker compose pull
 docker compose up -d
 ```
